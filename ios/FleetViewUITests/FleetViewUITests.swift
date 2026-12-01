@@ -28,6 +28,9 @@ final class FleetViewUITests: XCTestCase {
     }
 
     func testQuickSwitchButtons() throws {
+        // The local server names itself after this Mac's hostname; pass it in rather than
+        // hard-coding a real machine name (e.g. FLEET_TEST_NAME=mymac).
+        let name = ProcessInfo.processInfo.environment["FLEET_TEST_NAME"] ?? "mymac"
         let app = XCUIApplication()
         app.launchArguments = ["-FLEET_RESET", "YES", "-FLEET_ADD_MACHINE", "http://127.0.0.1:4280,http://localhost:4280"]
         app.launch()
@@ -36,14 +39,14 @@ final class FleetViewUITests: XCTestCase {
 
         // aria-pressed makes these toggles to accessibility, not plain buttons.
         let any = app.webViews.descendants(matching: .any)
-        let other = any["Switch to mymac"]
+        let other = any["Switch to \(name)"]
         XCTAssertTrue(other.waitForExistence(timeout: 20), "quick-switch buttons never appeared")
-        XCTAssertTrue(any["mymac (current)"].exists)
+        XCTAssertTrue(any["\(name) (current)"].exists)
         attach(app, "q1-two-machines")
         // Icons arrive as embedded images (not a bare-letter fallback): give the
         // native fetch a moment, then no two-letter fallback chip should exist.
         sleep(3)
-        XCTAssertFalse(any.staticTexts["DI"].exists, "an icon fell back to its letters")
+        XCTAssertFalse(any.staticTexts[String(name.prefix(2)).uppercased()].exists, "an icon fell back to its letters")
         XCTAssertFalse(any["Switch machine"].isHittable, "the machine name should be hidden when quick switch shows")
         any["All machines"].tap()
         XCTAssertTrue(app.navigationBars["Machines"].waitForExistence(timeout: 5), "'more' didn't open the switcher")
@@ -51,7 +54,7 @@ final class FleetViewUITests: XCTestCase {
         other.tap()
         // The other machine's page loads and shows ITS button as current.
         let pred = NSPredicate(format: "count >= 1")
-        expectation(for: pred, evaluatedWith: app.webViews.descendants(matching: .any).matching(identifier: "mymac (current)"))
+        expectation(for: pred, evaluatedWith: app.webViews.descendants(matching: .any).matching(identifier: "\(name) (current)"))
         waitForExpectations(timeout: 20)
         sleep(2)
         attach(app, "q2-switched")
@@ -140,10 +143,14 @@ final class FleetViewUITests: XCTestCase {
     /// Real machines over the tailnet: the reachability check must not call
     /// them offline. (Sign-in can't complete in a test; we only check the
     /// offline screen never appears.)
+    /// Set FLEET_REAL_MACHINES to your tailnet hostnames, comma-separated
+    /// (e.g. mymac.your-tailnet.ts.net,othermac.your-tailnet.ts.net); skipped otherwise.
     func testRealMachinesNotOffline() throws {
+        guard let machines = ProcessInfo.processInfo.environment["FLEET_REAL_MACHINES"], !machines.isEmpty else {
+            throw XCTSkip("Set FLEET_REAL_MACHINES to run against real machines")
+        }
         let app = XCUIApplication()
-        app.launchArguments = ["-FLEET_RESET", "YES", "-FLEET_ADD_MACHINE",
-                               "mymac.your-tailnet.ts.net,othermac.your-tailnet.ts.net"]
+        app.launchArguments = ["-FLEET_RESET", "YES", "-FLEET_ADD_MACHINE", machines]
         app.launch()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         if springboard.buttons["Allow"].waitForExistence(timeout: 6) { springboard.buttons["Allow"].tap() }

@@ -102,8 +102,8 @@ export function initAppBridge(deps: { brand: HTMLElement; openPane: (id: string)
   if (lastWaiting >= 0) post({ t: "waiting", n: lastWaiting }); // a count from before init
 }
 
-/** Fallback when a machine's icon can't load: its first TWO letters — "mymac"
- *  and "othermac" would both have been just "D". */
+/** Fallback when a machine's icon can't load: its first TWO letters. Machines
+ *  named e.g. "dev-mac" and "desktop" would both have been just "D". */
 function initial(name: string) {
   const s = document.createElement("span");
   s.className = "app-machine-initial";
