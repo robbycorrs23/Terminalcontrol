@@ -21,6 +21,8 @@ export type NewSessionDeps = {
   recents: () => Promise<string[]>;
   agents: { value: string; label: string; chat: boolean }[];
   browse: () => void;
+  /** Chat or Terminal to start on — Settings → "Open new sessions in chat view". */
+  defaultKind: "agent" | "pty";
   gitInfo: (path: string) => Promise<{ repo?: boolean; root?: string; branch?: string; worktree?: boolean } | null>;
   /** Saved prompt templates (templates.ts) and "Save as template". */
   templates?: () => Promise<import("./templates").Template[]>;
@@ -29,7 +31,6 @@ export type NewSessionDeps = {
   create: (o: { cwd: string; agent: string; kind: "agent" | "pty"; prompt: string; worktree: boolean }) => Promise<boolean | string>;
 };
 
-const KIND_KEY = "fleet-new-kind";
 const AGENT_KEY = "fleet-new-agent";
 const BRANCH_KEY = "fleet-new-own-branch";
 
@@ -65,7 +66,7 @@ export async function openNewSession(deps: NewSessionDeps) {
   let cwd = "";
   let agent = localStorage.getItem(AGENT_KEY) || deps.agents[0]?.value || "";
   if (!deps.agents.some((a) => a.value === agent)) agent = deps.agents[0]?.value || "";
-  let kind: "agent" | "pty" = localStorage.getItem(KIND_KEY) === "pty" ? "pty" : "agent";
+  let kind: "agent" | "pty" = deps.defaultKind;
   let ownBranch = localStorage.getItem(BRANCH_KEY) === "1";
   let repo: { root: string; branch: string } | null = null; // the chosen folder's git facts, if a repo
 
@@ -219,7 +220,6 @@ export async function openNewSession(deps: NewSessionDeps) {
   start.addEventListener("click", async () => {
     if (!cwd || start.disabled) return;
     start.disabled = true;
-    localStorage.setItem(KIND_KEY, kind);
     localStorage.setItem(AGENT_KEY, agent);
     if (repo) localStorage.setItem(BRANCH_KEY, ownBranch ? "1" : "0");
     err.hidden = true;

@@ -1444,7 +1444,7 @@ agentSelect.addEventListener("change", () => void updateOwnBranch());
 async function openPicker() {
   picker.hidden = false;
   ownBranchEl.checked = false;
-  chatViewWanted = false;
+  chatViewWanted = getSettings().chatDefault;
   updateChatViewAvailability();
   updateSshRunRow();
   // Resume where we left off; on first open use the saved default (or home).
@@ -1737,6 +1737,7 @@ document.getElementById("addBtn")!.addEventListener("click", () => {
   void openNewSession({
     recents: () => fetch("/api/recents").then((r) => r.json()),
     agents: newSessionAgents(),
+    defaultKind: getSettings().chatDefault ? "agent" : "pty",
     browse: () => void openPicker(),
     templates: () => listTemplates(),
     // Opens the template form prefilled from the sheet — you just name it.
@@ -2566,6 +2567,7 @@ const notifyEl = document.getElementById("setNotify") as HTMLInputElement;
 const notifyNote = document.getElementById("notifyNote")!;
 const confirmCloseEl = document.getElementById("setConfirmClose") as HTMLInputElement;
 const autoTitleEl = document.getElementById("setAutoTitle") as HTMLInputElement;
+const chatDefaultEl = document.getElementById("setChatDefault") as HTMLInputElement;
 const pushDeviceEl = document.getElementById("setPushDevice") as HTMLInputElement;
 const pushNote = document.getElementById("pushNote")!;
 const pushCats = document.getElementById("pushCats")!;
@@ -2614,6 +2616,7 @@ function applySettings() {
   notifyEl.checked = s.notify;
   confirmCloseEl.checked = s.confirmClose;
   autoTitleEl.checked = s.autoTitle;
+  chatDefaultEl.checked = s.chatDefault;
   pushQuestionEl.checked = s.pushQuestion;
   pushDoneEl.checked = s.pushDone;
   pushSummaryEl.checked = s.pushSummary;
@@ -2679,6 +2682,7 @@ notifyEl.addEventListener("change", async () => {
   applySettings();
 });
 autoTitleEl.addEventListener("change", () => patchSettings({ autoTitle: autoTitleEl.checked }));
+chatDefaultEl.addEventListener("change", () => patchSettings({ chatDefault: chatDefaultEl.checked }));
 confirmCloseEl.addEventListener("change", () => {
   patchSettings({ confirmClose: confirmCloseEl.checked });
   applySettings();

@@ -37,6 +37,9 @@ export interface Settings {
   confirmClose: boolean;
   /** Name new sessions from their first message (server/auto-title.js). */
   autoTitle: boolean;
+  /** New agent sessions open in chat view (vs terminal) — the picker's
+   *  "Chat view" box and the phone sheet's Chat/Terminal start from this. */
+  chatDefault: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -51,6 +54,7 @@ const DEFAULTS: Settings = {
   pushSummary: true,
   confirmClose: false,
   autoTitle: true,
+  chatDefault: true,
 };
 
 /** Coerce anything (server JSON, a stale mirror, a hand-edited file) into a
@@ -77,6 +81,7 @@ function coerce(raw: any): Settings {
     confirmClose: !!r.confirmClose,
     // Default-true: needs the `=== undefined` form (see pushQuestion above).
     autoTitle: r.autoTitle === undefined ? DEFAULTS.autoTitle : !!r.autoTitle,
+    chatDefault: r.chatDefault === undefined ? DEFAULTS.chatDefault : !!r.chatDefault,
   };
 }
 

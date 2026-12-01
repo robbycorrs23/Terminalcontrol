@@ -35,6 +35,7 @@ const DEFAULT_PREFS = {
   confirmClose: false, // ask before ✕ kills a terminal
   // Sessions
   autoTitle: true, // name a new session from its first message (server/auto-title.js)
+  chatDefault: true, // new agent sessions open in chat view rather than a terminal
 };
 
 /**
