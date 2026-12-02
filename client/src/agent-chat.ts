@@ -51,6 +51,20 @@ const TOOL_RUN_VISIBLE = 3;
  * zoom, tray, drag, and attention-queue code needs zero changes to host
  * this alongside terminal panes — see terminal.ts's `PaneView` doc comment.
  */
+// One IntersectionObserver for every chat pane's log (see "Lazy loading" in
+// AgentChat). A display:none log — phone list rows, minimized panes — never
+// intersects, so those panes don't load until opened.
+const onScreenPanes = new WeakMap<Element, AgentChat>();
+let sharedObserver: IntersectionObserver | null = null;
+function onScreenObserver(): IntersectionObserver {
+  if (!sharedObserver) {
+    sharedObserver = new IntersectionObserver((entries) => {
+      for (const e of entries) onScreenPanes.get(e.target)?.setOnScreen(e.isIntersecting);
+    });
+  }
+  return sharedObserver;
+}
+
 export class AgentChat implements PaneView {
   id: string;
   info: PaneInfo;
@@ -560,6 +574,43 @@ export class AgentChat implements PaneView {
     if (info.lastInput) this.setLastInput(info.lastInput);
     if (info.color) this.setColor(info.color);
 
+    // Lazy: the socket (and the replay it brings — up to ~400KB and thousands
+    // of DOM nodes per pane) waits until the log is actually on screen. Status
+    // (busy / needs you / model / chrome) rides the control socket, so a pane
+    // that never loads still shows correctly in the phone list and the tray.
+    onScreenObserver().observe(this.logEl);
+    onScreenPanes.set(this.logEl, this);
+  }
+
+  // ---- Lazy loading -------------------------------------------------
+  //
+  // Loading the app used to open one /agent socket per pane and render every
+  // pane's full replay up front: 21 sessions ≈ 5MB over the tunnel and ~44k
+  // DOM nodes, for a phone that shows a list of rows. Now a pane connects the
+  // first time its log is visible (IntersectionObserver — a display:none log
+  // on the phone list, a minimized pane, never intersects), and a resume
+  // rebuilds only the sockets of panes on screen; the rest are marked stale
+  // and refresh when next shown.
+
+  private onScreen = false;
+  /** No live socket and none being opened — connect when next on screen. */
+  private idle = true;
+
+  /** Called by the shared IntersectionObserver. */
+  setOnScreen(on: boolean) {
+    this.onScreen = on;
+    if (!on || this.disposed) return;
+    if (this.idle) {
+      this.idle = false;
+      this.connect();
+    }
+    if (this.scrollPending) this.scrollToBottom();
+  }
+
+  /** Open the socket now even off screen (something needs to talk to the server). */
+  private ensureSocket() {
+    if (this.disposed || !this.idle) return;
+    this.idle = false;
     this.connect();
   }
 
@@ -690,6 +741,13 @@ export class AgentChat implements PaneView {
     // which had the same bug fixed already.
     ws.onclose = () => {
       if (this.ws !== ws) return;
+      // Off screen: don't keep retrying (and replaying) a pane nobody is
+      // looking at — it reconnects when it's shown again.
+      if (!this.onScreen) {
+        this.ws = undefined;
+        this.idle = true;
+        return;
+      }
       this.setConnected(false);
       this.scheduleReconnect();
     };
@@ -719,10 +777,20 @@ export class AgentChat implements PaneView {
         old.close();
       } catch {}
     }
+    // Off screen (or never loaded): just mark it stale. Its log refreshes from
+    // a fresh replay the next time it's shown — a resume no longer re-downloads
+    // and re-renders every session in the fleet.
+    if (!this.onScreen) {
+      this.ws = undefined;
+      this.idle = true;
+      return;
+    }
+    this.idle = false;
     this.connect();
   }
 
   private wsSend(m: object) {
+    if (this.idle) this.ensureSocket(); // can't send on it yet; anything queued goes out on open
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(JSON.stringify(m));
@@ -1858,8 +1926,24 @@ export class AgentChat implements PaneView {
     syncChip(this.modeSel);
   }
 
+  // Reading scrollHeight forces a layout of the WHOLE document, and this ran
+  // after every replay and every live event in every pane — the single biggest
+  // cost of loading the app. Now: at most once per frame per pane, and not at
+  // all while the pane is off screen (done when it comes back instead).
+  private scrollPending = false;
+  private scrollForce = false;
+  private scrollFrame?: number;
   private scrollToBottom(force = false) {
-    if (force || this.stick) this.logEl.scrollTop = this.logEl.scrollHeight;
+    this.scrollPending = true;
+    if (force) this.scrollForce = true;
+    if (!this.onScreen || this.scrollFrame != null) return;
+    this.scrollFrame = requestAnimationFrame(() => {
+      this.scrollFrame = undefined;
+      if (!this.onScreen || this.disposed) return; // keep it pending for setOnScreen
+      const f = this.scrollForce;
+      this.scrollPending = this.scrollForce = false;
+      if (f || this.stick) this.logEl.scrollTop = this.logEl.scrollHeight;
+    });
   }
 
   // ---- PaneView -----------------------------------------------------
@@ -2032,6 +2116,9 @@ export class AgentChat implements PaneView {
   }
   dispose() {
     this.disposed = true;
+    onScreenObserver().unobserve(this.logEl);
+    onScreenPanes.delete(this.logEl);
+    if (this.scrollFrame != null) cancelAnimationFrame(this.scrollFrame);
     if (this.reconnectTimer != null) clearTimeout(this.reconnectTimer);
     if (this.ws) {
       this.ws.onclose = null;
