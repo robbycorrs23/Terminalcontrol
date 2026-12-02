@@ -65,6 +65,19 @@ function onScreenObserver(): IntersectionObserver {
   return sharedObserver;
 }
 
+/**
+ * Where a compact grid box starts rendering its replay: the last USER message
+ * at or before the final COMPACT_TAIL events, so turns stay whole (a turn's
+ * "N files changed" line, and any pending approval/question — always after
+ * the last user message — stay in the rendered part). 0 = render everything.
+ */
+const COMPACT_TAIL = 40;
+function compactCut(events: AgentEvent[]): number {
+  if (events.length <= COMPACT_TAIL) return 0;
+  for (let i = events.length - COMPACT_TAIL; i > 0; i--) if (events[i].t === "user") return i;
+  return 0;
+}
+
 export class AgentChat implements PaneView {
   id: string;
   info: PaneInfo;
@@ -517,7 +530,10 @@ export class AgentChat implements PaneView {
       const room = this.logEl.scrollHeight - this.logEl.scrollTop - this.logEl.clientHeight;
       this.jumpBtn.hidden = room < 24;
       this.stick = room < 48;
-      if (this.logEl.scrollTop < 400) this.requestHistory();
+      // A small grid box holding back its head (see compactCut) doesn't
+      // expand just because its short log sits near the top — only when it's
+      // opened, or "Load earlier messages" is clicked.
+      if (this.logEl.scrollTop < 400 && !(this.heldHead.length && this.isCompact())) this.requestHistory();
     });
 
     this.inputEl.addEventListener("keydown", (e) => {
@@ -701,7 +717,9 @@ export class AgentChat implements PaneView {
       }
       if (m.t === "replay" && m.events) {
         this.resetLog();
-        for (const ev of m.events) this.applyEvent(ev);
+        const cut = this.isCompact() ? compactCut(m.events) : 0;
+        this.heldHead = m.events.slice(0, cut);
+        for (const ev of cut ? m.events.slice(cut) : m.events) this.applyEvent(ev);
         this.headKeys = headKeysOf(m.events);
         this.historyMore = this.headKeys.length > 0;
         this.historyLoading = false;
@@ -1661,7 +1679,37 @@ export class AgentChat implements PaneView {
   // The replay ring holds the last ~300 events; anything older is fetched from
   // the transcript a page at a time as you scroll toward the top.
 
+  // ---- Compact grid boxes -------------------------------------------------
+  //
+  // A desktop grid of 21 boxes, each a couple of hundred pixels tall, used to
+  // render all ~300 replayed events apiece (~44k DOM nodes) for a few lines
+  // visible per box. Not zoomed, a box renders only the tail of its replay and
+  // holds the rest in memory; opening it (or "Load earlier messages")
+  // prepends the held head through prependHistory — the same off-screen
+  // render the transcript pages use, scroll position kept. No refetch, and
+  // codex/remote panes (no transcript paging) lose nothing.
+
+  private heldHead: AgentEvent[] = [];
+
+  /** Small grid box: not opened, and not a phone (where a visible log is always an open pane). */
+  private isCompact(): boolean {
+    return !this.el.classList.contains("zoomed") && !matchMedia("(max-width: 640px)").matches;
+  }
+
+  private expandHead() {
+    const held = this.heldHead;
+    if (!held.length) return;
+    this.heldHead = [];
+    const keys = this.headKeys; // already the FULL replay's head (set at replay)
+    const more = this.historyMore;
+    this.prependHistory(held, true);
+    this.headKeys = keys;
+    this.historyMore = more;
+    this.renderHistoryTop();
+  }
+
   private requestHistory() {
+    if (this.heldHead.length) return this.expandHead();
     if (this.historyLoading || !this.historyMore || !this.headKeys.length) return;
     this.historyLoading = true;
     this.renderHistoryTop();
@@ -1672,8 +1720,9 @@ export class AgentChat implements PaneView {
     if (!this.historyTop) return;
     const t = this.historyTop;
     t.classList.toggle("loading", this.historyLoading);
-    t.textContent = this.historyLoading ? "Loading earlier messages…" : this.historyMore ? "Load earlier messages" : "";
-    t.hidden = !this.historyLoading && !this.historyMore;
+    const more = this.historyMore || this.heldHead.length > 0;
+    t.textContent = this.historyLoading ? "Loading earlier messages…" : more ? "Load earlier messages" : "";
+    t.hidden = !this.historyLoading && !more;
   }
 
   /** Render an older page off-screen with this view's own renderer, then slide it in above, keeping your place. */
@@ -2108,6 +2157,8 @@ export class AgentChat implements PaneView {
     this.pinnedEl.title = text || "";
   }
   refit() {
+    // main.ts calls this once a zoom has settled — the box is big now.
+    if (this.heldHead.length && !this.isCompact()) this.expandHead();
     this.scrollToBottom();
   }
   focusTerm() {
