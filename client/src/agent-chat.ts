@@ -26,6 +26,7 @@ import { renderMarkdown, mediaSrc } from "./markdown";
 import { enhanceRich } from "./rich";
 import { attachSecretPopover } from "./secret-popover";
 import { iconSvg, setIcon } from "./icons";
+import { watchSocket, isFresh } from "./socket-watch";
 import { chipSelect, syncChip } from "./chip-select";
 import { createQuestionCard, resolveQuestionCard } from "./chat-question";
 import { TaskTray, isLiveTask } from "./chat-tasks";
@@ -701,6 +702,13 @@ export class AgentChat implements PaneView {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(`${proto}://${location.host}/agent?pane=${this.id}`);
     this.ws = ws;
+    // Died without a close (phone changed networks): rebuild it — the fresh
+    // replay brings whatever happened meanwhile. See socket-watch.ts.
+    watchSocket(ws, () => {
+      if (this.ws !== ws) return;
+      if (this.onScreen) this.setConnected(false);
+      this.reconnectNow();
+    });
     ws.onopen = () => {
       if (this.ws !== ws) return;
       this.setConnected(true);
@@ -807,6 +815,23 @@ export class AgentChat implements PaneView {
     this.connect();
   }
 
+  /**
+   * Can a message go out on the socket right now? Not if it's down — and not
+   * if it has gone quiet (socket-watch.ts): writing into a socket that died
+   * silently loses the message while the pane looks fine, which is exactly
+   * what happened on a phone in motion. Either way the caller holds it
+   * (queue.addPending) and it goes out when a socket opens; this starts one.
+   */
+  private canSend(): boolean {
+    if (isFresh(this.ws)) return true;
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      if (this.onScreen) this.setConnected(false);
+      this.reconnectNow();
+    }
+    if (this.idle) this.ensureSocket();
+    return false;
+  }
+
   private wsSend(m: object) {
     if (this.idle) this.ensureSocket(); // can't send on it yet; anything queued goes out on open
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -847,7 +872,7 @@ export class AgentChat implements PaneView {
     this.stick = true; // sending is "take me to the bottom"
     // Disconnected (phone just woke, signal dropped): don't lose it — hold it
     // visibly and hand it over on reconnect.
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) this.queue.addPending(text);
+    if (!this.canSend()) this.queue.addPending(text);
     else this.wsSend({ t: "send", text });
     this.syncSend();
   }
@@ -1594,7 +1619,7 @@ export class AgentChat implements PaneView {
       return;
     }
     this.stick = true;
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) this.queue.addPending(text);
+    if (!this.canSend()) this.queue.addPending(text);
     else this.wsSend({ t: "send", text });
     this.syncSend();
   }
@@ -1794,7 +1819,7 @@ export class AgentChat implements PaneView {
 
   /** Mid-turn: hold a message on the server's queue (or locally until reconnected). */
   private enqueue(text: string) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) this.wsSend({ t: "queueAdd", text });
+    if (this.canSend()) this.wsSend({ t: "queueAdd", text });
     else this.queue.addPending(text);
   }
 

@@ -1623,7 +1623,40 @@ app.get("*", (_req, res) => sendIndexHtml(res));
 
 // --- HTTP + WebSocket wiring ---------------------------------------------
 const server = createServer(app);
-const wss = new WebSocketServer({ noServer: true });
+// perMessageDeflate: a chat pane's replay is up to ~400KB of JSON, and on a
+// phone's weak signal that's the difference between a conversation opening
+// and not (JSON shrinks ~5x). Small frames (keystrokes, heartbeats) skip it.
+const wss = new WebSocketServer({ noServer: true, perMessageDeflate: { threshold: 1024 } });
+
+// Heartbeat. A phone changing networks can kill a socket without either end
+// hearing about it: the page keeps an "open" socket that delivers nothing, so
+// a message sent from it reaches no one on screen (it did reach the agent once
+// — the reply just never came back). Every HEARTBEAT_MS each socket gets a
+// tiny `{t:"hb"}` the client times (client/src/socket-watch.ts) and a
+// protocol ping; one that hasn't ponged in DEAD_SOCKET_MS is dropped here
+// too, so broadcasts stop piling up on it. Generous because a pong queues
+// behind a big replay on a slow link. Every client handler ignores unknown
+// `t`s (the terminal one reads only "d").
+const HEARTBEAT_MS = 10_000;
+const DEAD_SOCKET_MS = 90_000;
+const HB_FRAME = JSON.stringify({ t: "hb" });
+setInterval(() => {
+  const now = Date.now();
+  for (const ws of wss.clients) {
+    if (ws.readyState !== ws.OPEN) continue;
+    if (ws.fleetPongAt == null) {
+      ws.fleetPongAt = now;
+      ws.on("pong", () => (ws.fleetPongAt = Date.now()));
+    } else if (now - ws.fleetPongAt > DEAD_SOCKET_MS) {
+      ws.terminate();
+      continue;
+    }
+    try {
+      ws.ping();
+      ws.send(HB_FRAME);
+    } catch {}
+  }
+}, HEARTBEAT_MS).unref();
 
 function handleUpgrade(req, socket, head) {
   // WebSockets bypass CORS entirely, so this is the most important origin check.

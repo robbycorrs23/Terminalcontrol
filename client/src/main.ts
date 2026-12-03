@@ -18,6 +18,7 @@ import { initTasks, applyRemoteTasks, closeTasksIfOpen } from "./tasks";
 import { getSettings, patchSettings, loadSettings, putPrefs, xtermTheme, xtermFontSize, FX_ORDER, Settings } from "./settings";
 import { initPush, enablePush, disablePush, pushActive, setBadge } from "./push";
 import { iconSvg } from "./icons";
+import { watchSocket } from "./socket-watch";
 
 const grid = document.getElementById("grid")!;
 const brandEl = document.querySelector<HTMLElement>(".brand")!;
@@ -1874,6 +1875,10 @@ function connectControl() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/control?session=${encodeURIComponent(SESSION)}`);
   controlWs = ws;
+  // Died without a close (phone changed networks): rebuild it. See socket-watch.ts.
+  watchSocket(ws, () => {
+    if (controlWs === ws) reconnectControl();
+  });
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     switch (m.t) {

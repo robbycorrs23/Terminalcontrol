@@ -9,6 +9,7 @@ import { xtermTheme, xtermFontSize } from "./settings";
 import { uploadFiles, wireFileDrop, wireFilePicker } from "./attach";
 import { iconSvg } from "./icons";
 import { attachSecretPopover } from "./secret-popover";
+import { watchSocket } from "./socket-watch";
 
 export interface PaneInfo {
   id: string;
@@ -493,6 +494,10 @@ export class Term implements PaneView {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(`${proto}://${location.host}/term?pane=${this.id}`);
     this.ws = ws;
+    // Died without a close (phone changed networks): rebuild it. See socket-watch.ts.
+    watchSocket(ws, () => {
+      if (this.ws === ws) this.reconnectNow();
+    });
     ws.onopen = () => {
       this.connectedOnce = true;
       this.refit();
