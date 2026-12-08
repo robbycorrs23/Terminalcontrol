@@ -18,13 +18,25 @@ export function readAsDataURL(file: Blob): Promise<string> {
  * absolute paths (in input order, skipping any that failed or were too
  * large) — the same contract as dragging a file into a real terminal.
  */
-export async function uploadFiles(paneId: string, files: File[]): Promise<string[]> {
+export async function uploadFiles(
+  paneId: string,
+  files: File[],
+  onError?: (name: string, reason: string) => void
+): Promise<string[]> {
   const paths: string[] = [];
+  const fail = (f: File, reason: string, detail?: unknown) => {
+    console.error(`file upload failed: ${f.name}: ${reason}`, detail ?? "");
+    onError?.(f.name || "file", reason);
+  };
   for (const f of files) {
     // Base64-over-JSON transport caps out ~20MB real bytes (30MB body limit);
     // bigger files would 413 anyway, so skip them up front.
     if (f.size > 20 * 1024 * 1024) {
-      console.error(`file too large to attach (>20MB): ${f.name}`);
+      fail(f, `too large (${Math.round(f.size / 1048576)} MB, max 20 MB)`);
+      continue;
+    }
+    if (!f.size) {
+      fail(f, "the file came through empty");
       continue;
     }
     try {
@@ -35,13 +47,19 @@ export async function uploadFiles(paneId: string, files: File[]): Promise<string
         body: JSON.stringify({ name: f.name, dataUrl }),
       });
       if (!res.ok) {
-        console.error("file upload failed", await res.text());
+        const body = (await res.text().catch(() => "")).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+        let msg = body;
+        try {
+          msg = JSON.parse(body).error || body;
+        } catch {}
+        fail(f, `server said ${res.status}${msg ? ": " + msg.slice(0, 120) : ""}`);
         continue;
       }
       const { path } = await res.json();
       if (path) paths.push(path);
+      else fail(f, "server returned no path");
     } catch (err) {
-      console.error("file upload failed", err);
+      fail(f, err instanceof Error ? err.message : String(err), err);
     }
   }
   return paths;

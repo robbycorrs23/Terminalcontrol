@@ -9,7 +9,7 @@ import { basename } from "./terminal";
 import { mediaSrc } from "./markdown";
 import { uploadFiles } from "./attach";
 
-type Attachment = { path: string; name: string; uploading?: boolean };
+type Attachment = { path: string; name: string; uploading?: boolean; error?: string };
 
 export class AttachmentTray {
   readonly el: HTMLElement;
@@ -21,13 +21,13 @@ export class AttachmentTray {
   }
 
   get count() {
-    return this.items.length;
+    return this.paths().length;
   }
   get uploading() {
     return this.items.some((a) => a.uploading);
   }
   paths(): string[] {
-    return this.items.map((a) => a.path);
+    return this.items.filter((a) => a.path).map((a) => a.path);
   }
   clear() {
     this.items = [];
@@ -40,9 +40,15 @@ export class AttachmentTray {
     const placeholders: Attachment[] = files.map((f) => ({ path: "", name: f.name || "image", uploading: true }));
     this.items.push(...placeholders);
     this.render();
-    const paths = await uploadFiles(this.paneId, files);
+    // A failed upload stays as a chip that says why (until ✕) — it used to just
+    // vanish, which on a phone (no console) left no clue what went wrong.
+    const failed: Attachment[] = [];
+    const paths = await uploadFiles(this.paneId, files, (name, error) =>
+      failed.push({ path: "", name, error })
+    );
     this.items = this.items.filter((a) => !placeholders.includes(a));
     for (const path of paths) this.items.push({ path, name: basename(path) });
+    this.items.push(...failed);
     this.render();
   }
 
@@ -50,7 +56,7 @@ export class AttachmentTray {
     this.el.textContent = "";
     this.el.hidden = !this.items.length;
     for (const a of this.items) {
-      const chip = el("div", "attach-chip" + (a.uploading ? " uploading" : ""));
+      const chip = el("div", "attach-chip" + (a.uploading ? " uploading" : "") + (a.error ? " failed" : ""));
       const media = a.path ? mediaSrc(a.path) : null;
       if (media?.kind === "image") {
         const thumb = el("span", "attach-thumb");
@@ -61,7 +67,8 @@ export class AttachmentTray {
         chip.append(thumb);
       } else {
         const name = el("span", "attach-name");
-        name.textContent = a.uploading ? "Uploading…" : a.name;
+        name.textContent = a.uploading ? "Uploading…" : a.error ? `Couldn't attach ${a.name}: ${a.error}` : a.name;
+        if (a.error) name.title = name.textContent;
         chip.append(name);
       }
       if (!a.uploading) {

@@ -1058,13 +1058,13 @@ export class AgentChat implements PaneView {
         this.setStatus(ev.state, ev.detail, ev.durationMs, ev.ts);
         // A turn that ended can't still be driving the browser (a result that
         // never arrived must not leave the globe spinning forever).
-        if (ev.state !== "working" && ev.state !== "waiting_permission" && this.chromeCalls.size) {
+        if (!this.prepending && ev.state !== "working" && ev.state !== "waiting_permission" && this.chromeCalls.size) {
           this.chromeCalls.clear();
           this.setChromeBusy("", false);
         }
         break;
       case "mode":
-        this.setModeUI(ev.mode);
+        if (!this.prepending) this.setModeUI(ev.mode); // an older page's mode isn't the current one
         break;
       case "commands":
         this.cmdMenu.setCommands(ev.commands);
@@ -1824,6 +1824,18 @@ export class AgentChat implements PaneView {
   }
 
   private setStatus(state: string, detail?: string, durationMs?: number, ts?: number) {
+    // An older page (a desktop box's held head, expanded on zoom) replays old
+    // turns' statuses. Those may only close turns on that page: touching the
+    // live busy flag / status line / suggestion / pending prompts here is what
+    // made the suggested reply vanish whenever a box was opened bigger.
+    if (this.prepending) {
+      if (state === "working" || state === "waiting_permission") return;
+      this.logEl.querySelectorAll(".tool-card.pending").forEach((c) => c.classList.remove("pending"));
+      if (state === "error") this.appendBubble("error", detail || "Something went wrong.");
+      else if (state === "aborted") this.appendBubble("aborted", detail || "This turn was interrupted before finishing.");
+      this.appendTurnMeta(durationMs ?? (this.turnStart && ts ? ts - this.turnStart : undefined));
+      return;
+    }
     this.setTurnBusy(state === "working");
     if (state === "working" || state === "waiting_permission") {
       this.statusEl.hidden = false;

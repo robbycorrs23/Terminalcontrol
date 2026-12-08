@@ -735,14 +735,20 @@ function saveDroppedFile(req, res) {
   // Keep the original name (sanitized) for a readable path, but give each drop a
   // unique sub-dir so identical filenames never clobber each other.
   const rawExt = extname(name || "");
-  const ext = rawExt || mimeExt(mime);
+  const ext = (rawExt || mimeExt(mime)).replace(/[^a-zA-Z0-9.]/g, "_").slice(0, 16);
   let base = (name || "file").replace(/[^a-zA-Z0-9._-]/g, "_");
   if (rawExt) base = base.slice(0, -rawExt.length);
-  const dir = mkdtempSync(join(UPLOAD_DIR, "drop-"));
-  const file = join(dir, (base || "file") + ext);
+  base = base.slice(0, 120);
+  let file;
   try {
+    // Re-create the folder every time: the OS sweeps temp dirs, and a server
+    // that's been up for days would otherwise fail every upload with a bare 500.
+    mkdirSync(UPLOAD_DIR, { recursive: true });
+    const dir = mkdtempSync(join(UPLOAD_DIR, "drop-"));
+    file = join(dir, (base || "file") + ext);
     writeFileSync(file, Buffer.from(b64, "base64"));
   } catch (e) {
+    console.warn(`[fleetview] upload failed (${name}): ${e.message}`);
     return res.status(500).json({ error: e.message });
   }
   res.json({ path: file });
