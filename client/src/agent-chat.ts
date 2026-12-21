@@ -18,6 +18,7 @@ import { CommandMenu } from "./chat-commands";
 import { wireLightbox } from "./lightbox";
 import { openChanges } from "./changes-panel";
 import { openPreviews } from "./previews";
+import { openMcpPanel, updateMcpPanel, mcpTrouble, type McpServer } from "./mcp-panel";
 import { listTemplates } from "./templates";
 import { embedMediaPaths } from "./media-paths";
 import { createRewindEditor, RewindEditor, RewindPreview } from "./rewind-editor";
@@ -97,6 +98,8 @@ export class AgentChat implements PaneView {
   private inputEl: HTMLTextAreaElement;
   private plusMenu!: HTMLElement;
   private chromeBtn!: HTMLButtonElement;
+  private mcpBtn!: HTMLButtonElement;
+  private mcpServers: McpServer[] | null = null;
   /** claude-in-chrome tool calls still running — the globe spins while any are. */
   private chromeCalls = new Set<string>();
   private toggleChromeFn: (on: boolean) => void = () => {};
@@ -309,6 +312,14 @@ export class AgentChat implements PaneView {
     const viewBtn = menuItem("view", "terminal", "Switch to terminal view");
     // Saved prompt templates (templates.ts): pick one to put its prompt in the composer.
     const templatesBtn = menuItem("templates", "template", "Templates");
+    // Connectors (MCP servers): status, errors, Reconnect, on/off (mcp-panel.ts).
+    this.mcpBtn = menuItem("mcp", "plug", "Connectors");
+    this.mcpBtn.hidden = this.isRemote || !/^claude/.test(String(info.cmd || ""));
+    this.mcpBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.plusMenu.hidden = true;
+      openMcpPanel({ title: this.info.name || basename(this.info.cwd), send: (m) => this.wsSend(m) }, this.mcpServers);
+    });
     // Claude in Chrome on/off — reconnects keeping the conversation (also: type /chrome).
     this.chromeBtn = menuItem("chrome", "chrome", "Turn on Chrome");
     this.chromeBtn.hidden = !host.onToggleChrome || this.isRemote || !/^claude/.test(String(info.cmd || ""));
@@ -321,7 +332,7 @@ export class AgentChat implements PaneView {
     this.plusMenu.hidden = true;
     this.infoEl = el("div", "menu-info");
     this.infoEl.hidden = true;
-    this.plusMenu.append(this.infoEl, changesBtn, previewBtn, templatesBtn, this.chromeBtn, attachBtn, pasteBtn, secretBtn, viewBtn);
+    this.plusMenu.append(this.infoEl, changesBtn, previewBtn, templatesBtn, this.mcpBtn, this.chromeBtn, attachBtn, pasteBtn, secretBtn, viewBtn);
     this.setChromeState(!!info.chrome);
     templatesBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -1088,7 +1099,77 @@ export class AgentChat implements PaneView {
       case "task":
         this.updateTask(ev.task);
         break;
+      case "denied":
+        this.markDenied(ev.id, ev.reason);
+        break;
+      case "note":
+        this.appendNote(ev.level, ev.text);
+        break;
+      case "reset":
+        this.appendDivider(
+          ev.trigger === "plan_mode_exit" ? "Plan accepted · Claude starts with a fresh context" : "Conversation cleared · Claude starts fresh from here"
+        );
+        break;
+      case "fallback":
+        this.appendNote(
+          "notice",
+          `${shortModel(ev.from)} declined this request, so ${shortModel(ev.to)} answered it` +
+            (ev.session ? ` — the session stays on ${shortModel(ev.to)}.` : ".")
+        );
+        break;
+      case "mcp":
+        this.setMcp(ev.servers, ev.actionError);
+        break;
     }
+  }
+
+  /** A step refused without asking: say by what, instead of a bare red step. */
+  private markDenied(id: string, reason: string) {
+    const card = this.toolEls.get(id);
+    if (!card || card.querySelector(":scope > summary .tool-denied")) return;
+    card.classList.add("denied");
+    const label = el("span", "tool-denied");
+    label.textContent =
+      reason === "classifier"
+        ? "Blocked by auto mode"
+        : reason === "rule"
+          ? "Blocked by a deny rule"
+          : reason === "mode"
+            ? "Blocked by permission mode"
+            : reason === "asyncAgent"
+              ? "Blocked · background agent can't ask"
+              : "Blocked";
+    label.title = "Refused without asking you. Switch the mode (below) or add an allow rule to let it run.";
+    const stat = card.querySelector(":scope > summary .tool-stat");
+    stat ? stat.before(label) : card.querySelector(":scope > summary")?.append(label);
+  }
+
+  /** Slash-command output / CLI notices: a quiet line in the log, literal text. */
+  private appendNote(level: string, text: string) {
+    this.endToolGroup();
+    const n = el("div", `chat-note ${level}`);
+    n.textContent = text;
+    this.logEl.append(n);
+  }
+
+  /** A labelled rule across the log (same look as "Conversation compacted"). */
+  private appendDivider(text: string) {
+    this.endToolGroup();
+    const d = el("div", "compact-divider");
+    const label = el("span", "compact-label");
+    label.textContent = text;
+    d.append(label);
+    this.logEl.append(d);
+  }
+
+  /** The pane's connectors: a count on the + menu item, and the open sheet if any. */
+  private setMcp(list: McpServer[], actionError?: string) {
+    this.mcpServers = list;
+    const trouble = mcpTrouble(list);
+    const l = this.mcpBtn.querySelector(".menu-label");
+    if (l) l.textContent = trouble ? `Connectors · ${trouble} need${trouble === 1 ? "s" : ""} attention` : "Connectors";
+    this.mcpBtn.classList.toggle("warn", trouble > 0);
+    updateMcpPanel(list, actionError);
   }
 
   private appendBubble(role: "user" | "assistant" | "error" | "aborted", text: string): HTMLElement {

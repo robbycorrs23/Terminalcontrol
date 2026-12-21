@@ -42,7 +42,19 @@ export type AgentEvent = { ts?: number } & (
   | { t: "compact"; trigger: "auto" | "manual"; preTokens?: number; postTokens?: number }
   | { t: "context"; percent: number; used: number; max: number }
   | { t: "task"; task: AgentTask }
+  /** A tool call refused without asking (auto mode's classifier, a deny rule, don't-ask mode). */
+  | { t: "denied"; id: string; tool: string; reason: string; subagent?: boolean }
+  /** Slash-command output, CLI notices, a hook's block reason. Literal text. */
+  | { t: "note"; level: "command" | "notice" | "suggestion" | "warning"; text: string }
+  /** /clear (or a plan accepted with a fresh context): a new conversation starts here. */
+  | { t: "reset"; trigger: string }
+  /** The model declined; the reply was retried on another model (`session`: and stays on it). */
+  | { t: "fallback"; from: string; to: string; session: boolean }
+  /** This session's connectors (MCP servers). Live-only; re-sent on attach. */
+  | { t: "mcp"; servers: McpServer[]; actionError?: string }
 );
+
+import type { McpServer } from "./mcp-panel";
 
 /** A background task (subagent, background shell) — see the `task` AgentEvent. */
 export type AgentTask = {

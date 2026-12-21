@@ -27,6 +27,11 @@
  *   | { t: "retry", attempt: number, max: number, delayMs: number, status: number|null }
  *   | { t: "compact", trigger: "auto"|"manual", preTokens?: number, postTokens?: number }
  *   | { t: "context", percent: number, used: number, max: number }
+ *   | { t: "denied", id: string, tool: string, reason: string, subagent?: boolean }   (tool call refused without asking)
+ *   | { t: "note", level: "command"|"notice"|"suggestion"|"warning", text: string }   (slash-command output, CLI notices)
+ *   | { t: "reset", trigger: "clear"|"plan_mode_exit"|"fresh_session"|"onboarding" }   (/clear: a new conversation starts)
+ *   | { t: "fallback", from: string, to: string, session: boolean }   (model declined; reply retried on another model)
+ *   | { t: "mcp", servers: { name: string, status: "connected"|"failed"|"needs-auth"|"pending"|"disabled", source: string, error?: string, tools?: number, transport?: string }[], actionError?: string }   (LIVE_ONLY)
  *   | { t: "task", task: { id: string, description: string, status: string, backgrounded?: boolean, toolUseId?: string, kind?: string, lastTool?: string, summary?: string, toolUses?: number, durationMs?: number } }
  * } AgentEvent
  *

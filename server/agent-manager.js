@@ -20,6 +20,7 @@ const LIVE_ONLY = new Set([
   "retry",
   "context",
   "task",
+  "mcp",
 ]);
 const LAST_INPUT_CAP = 2000; // matches PtyManager's UserPromptSubmit cap
 
@@ -279,6 +280,7 @@ export class AgentManager {
     else if (ev.t === "models") pane.models = ev.models;
     else if (ev.t === "suggestion") (pane.suggestions ||= []).push(ev.text);
     else if (ev.t === "context") pane.context = ev;
+    else if (ev.t === "mcp") pane.mcp = ev;
     else if (ev.t === "task") {
       pane.tasks ||= new Map();
       if (ev.task.status === "running" || ev.task.status === "pending" || ev.task.status === "paused") pane.tasks.set(ev.task.id, ev.task);
@@ -455,6 +457,7 @@ export class AgentManager {
       if (pane.commands) state.push({ t: "commands", commands: pane.commands });
       if (pane.models) state.push({ t: "models", models: pane.models });
       if (pane.context) state.push(pane.context);
+      if (pane.mcp) state.push(pane.mcp);
       for (const task of pane.tasks?.values() || []) state.push({ t: "task", task });
       if (pane.status !== "working") for (const text of pane.suggestions || []) state.push({ t: "suggestion", text });
       for (const ev of state) ws.send(JSON.stringify({ t: "ev", ev }));
@@ -508,6 +511,12 @@ export class AgentManager {
         );
       } else if (m.t === "stopTask" && typeof m.id === "string") {
         pane.driver?.stopTask?.(m.id);
+      } else if (m.t === "mcpRefresh") {
+        pane.driver?.mcpRefresh?.();
+      } else if (m.t === "mcpReconnect" && typeof m.name === "string" && m.name) {
+        pane.driver?.mcpReconnect?.(m.name);
+      } else if (m.t === "mcpToggle" && typeof m.name === "string" && m.name) {
+        pane.driver?.mcpToggle?.(m.name, !!m.enabled);
       } else if (m.t === "history" && Array.isArray(m.anchors)) {
         // Older messages than the replay ring holds, read from the transcript.
         let page = { events: [], more: false };

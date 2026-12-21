@@ -1140,3 +1140,42 @@ body.light .term .tk-del { color: #cf222e; }
     display: none;
   }
 }
+
+/* ---- Refused without asking (permission_denied) ---- */
+.term .tool-denied {
+  flex: none;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--use-warn);
+  border-radius: 4px;
+  font-size: 10.5px;
+  line-height: 16px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+/* ---- Slash-command output / CLI notices (note events) ---- */
+.term .chat-note {
+  margin: 4px 0;
+  padding: 6px 10px;
+  border-left: 2px solid var(--line);
+  font-size: 12.5px;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.term .chat-note.command {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  color: var(--text);
+}
+.term .chat-note.warning,
+.term .chat-note.suggestion {
+  border-left-color: var(--use-warn);
+  color: var(--text);
+}
+
+/* ---- Connectors item in the + menu: amber dot when one needs attention ---- */
+.term .menu-item.mcp.warn .ico-svg {
+  color: var(--use-warn);
+}

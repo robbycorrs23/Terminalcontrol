@@ -261,6 +261,28 @@ export function startClaudeSession({ cwd, resume, resumeAt, env, mode, remote, c
       () => {}
     );
   }
+  /** MCP servers → the pane's connector list (agent-manager keeps the latest). */
+  const MCP_STATUSES = new Set(["connected", "failed", "needs-auth", "pending", "disabled"]);
+  function mcpRow(s) {
+    return {
+      name: String(s.name || ""),
+      status: MCP_STATUSES.has(s.status) ? s.status : "pending",
+      source: s.source || s.scope || "",
+      ...(s.error ? { error: String(s.error).slice(0, 500) } : {}),
+      ...(Array.isArray(s.tools) ? { tools: s.tools.length } : {}),
+      ...(s.transport || s.config?.type ? { transport: s.transport || s.config.type } : {}),
+    };
+  }
+  // `actionError`: a Reconnect / on-off that failed, shown in the sheet (not the chat log).
+  function emitMcp(list, actionError) {
+    onEvent({ t: "mcp", servers: (list || []).filter((s) => s && s.name).map(mcpRow), ...(actionError ? { actionError } : {}) });
+  }
+  async function refreshMcp(actionError) {
+    try {
+      emitMcp(await q.mcpServerStatus(), actionError);
+    } catch {}
+  }
+
   function emitCommands(list) {
     const commands = (list || [])
       .filter((c) => c && c.name && !terminalOnly.has(c.name))
@@ -277,6 +299,9 @@ export function startClaudeSession({ cwd, resume, resumeAt, env, mode, remote, c
           // is the one chance to learn it — there is no "which model am I"
           // query. Optional so a driver wired without it still works.
           if (msg.model) onModel?.(msg.model);
+          // MCP connections as of this init (status only). The panel asks
+          // mcpServerStatus() for errors/tools when it's opened.
+          if (Array.isArray(msg.mcp_servers)) emitMcp(msg.mcp_servers);
           terminalOnly = new Set(msg.terminal_slash_commands || []);
           // Bare names first so the menu works immediately, then the richer list.
           emitCommands((msg.slash_commands || []).map((name) => ({ name })));
@@ -292,6 +317,34 @@ export function startClaudeSession({ cwd, resume, resumeAt, env, mode, remote, c
           }, () => {});
         } else if (msg.subtype === "commands_changed") {
           emitCommands(msg.commands);
+        } else if (msg.subtype === "permission_denied") {
+          // Refused WITHOUT asking — auto mode's classifier, don't-ask mode, a
+          // deny rule. The tool_result that follows only carries the CLI's
+          // instruction-shaped text for the model; this says it was a block
+          // and by what, so the step can be labelled instead of looking like
+          // an ordinary failure.
+          onEvent({
+            t: "denied",
+            id: msg.tool_use_id,
+            tool: msg.tool_name,
+            reason: msg.decision_reason_type || "",
+            ...(msg.agent_id ? { subagent: true } : {}),
+          });
+        } else if (msg.subtype === "local_command_output") {
+          // Output of a local slash command (/usage, /voice, …).
+          if (msg.content) onEvent({ t: "note", level: "command", text: String(msg.content).slice(0, 20000) });
+        } else if (msg.subtype === "informational") {
+          // Status lines, a hook's block reason, … 'info' is transcript-mode-only in the CLI too.
+          if (msg.content && msg.level !== "info") onEvent({ t: "note", level: msg.level, text: String(msg.content).slice(0, 20000) });
+        } else if (msg.subtype === "notification") {
+          if (msg.text) onEvent({ t: "note", level: msg.priority === "high" || msg.priority === "immediate" ? "warning" : "notice", text: String(msg.text).slice(0, 4000) });
+        } else if (msg.subtype === "model_refusal_fallback") {
+          // The model declined and the reply was retried on another one. For
+          // scope "session" (or absent: older CLIs) the session STAYS on the
+          // fallback, so the badge must follow; "local" = one subagent/side reply.
+          const session = msg.scope !== "local";
+          onEvent({ t: "fallback", from: msg.original_model, to: msg.fallback_model, session });
+          if (session && msg.fallback_model) onModel?.(msg.fallback_model);
         } else if (msg.subtype === "api_retry") {
           // Without this an overloaded API just looks like a hang.
           onEvent({
@@ -362,6 +415,12 @@ export function startClaudeSession({ cwd, resume, resumeAt, env, mode, remote, c
         // Live elapsed time for a running tool (long Bash, subagents) — the
         // app shows it on the running step. Live-only; never ringed.
         if (msg.tool_use_id) onEvent({ t: "tool_progress", id: msg.tool_use_id, seconds: msg.elapsed_time_seconds });
+        break;
+      case "conversation_reset":
+        // /clear (or a plan accepted with "clear context"): a new conversation
+        // starts here. The new session id arrives with the next init, which
+        // onSessionId already follows; this only marks it in the log.
+        onEvent({ t: "reset", trigger: msg.trigger || "clear" });
         break;
       case "prompt_suggestion":
         if (msg.suggestion) onEvent({ t: "suggestion", text: msg.suggestion });
@@ -540,6 +599,28 @@ export function startClaudeSession({ cwd, resume, resumeAt, env, mode, remote, c
       try {
         await q.stopTask(taskId);
       } catch {}
+    },
+    /** MCP panel: full status (errors, tool counts), then reconnect / on-off. */
+    async mcpRefresh() {
+      await refreshMcp();
+    },
+    async mcpReconnect(name) {
+      let err = "";
+      try {
+        await q.reconnectMcpServer(name);
+      } catch (e) {
+        err = `Couldn't reconnect ${name}: ${String(e?.message || e).split("\n")[0].slice(0, 300)}`;
+      }
+      await refreshMcp(err);
+    },
+    async mcpToggle(name, enabled) {
+      let err = "";
+      try {
+        await q.toggleMcpServer(name, !!enabled);
+      } catch (e) {
+        err = `Couldn't turn ${name} ${enabled ? "on" : "off"}: ${String(e?.message || e).split("\n")[0].slice(0, 300)}`;
+      }
+      await refreshMcp(err);
     },
     /** Switch model on the live session (the composer's model picker). */
     async setModel(model) {

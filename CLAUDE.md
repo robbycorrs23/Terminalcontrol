@@ -504,6 +504,25 @@ top bar counts it. Local-only tool: a Node server on `localhost` spawns the shel
   result for good). The parsed transcript is cached until the file changes.
   The client renders a page off-screen with `prepending` set (no live side
   effects) and keeps your scroll position. Codex/remote panes get none.
+- **SDK messages the chat view now shows** (`claude-driver.js` → events, all
+  verified against the real SDK except `fallback`): `permission_denied` →
+  `{t:"denied"}` labels the step "Blocked by auto mode / a deny rule /
+  permission mode" (the tool_result after it only carries the CLI's text for
+  the model); `local_command_output` / `informational` (not level `info`) /
+  `notification` → `{t:"note"}`, a quiet literal-text line; top-level
+  `conversation_reset` (/clear) → `{t:"reset"}` divider — the new session id
+  needs nothing extra, the next `init` already carries it to `onSessionId`;
+  `model_refusal_fallback` → `{t:"fallback"}` note + `onModel` when the swap
+  is session-wide. None of these exist in transcripts, so a hydrated history
+  doesn't show them.
+- **Connectors sheet** (`client/src/mcp-panel.ts`, + → Connectors): `init`'s
+  `mcp_servers` → `{t:"mcp"}` (LIVE_ONLY, kept as `pane.mcp`, re-sent on
+  attach); opening the sheet sends `mcpRefresh` (→ `mcpServerStatus()`:
+  errors, tool counts), and `mcpReconnect` / `mcpToggle` re-send the list,
+  with a failed action's message as `actionError` (shown in the sheet, never
+  the chat log). Only `failed` counts as "needs attention": `needs-auth` is
+  mostly claude.ai connectors nobody signed into, and counting them kept the
+  warning lit permanently.
 - **Messages typed mid-turn are queued on the SERVER** (`agent-manager.js`
   `queueAdd`/`queueTake`, persisted with the pane), shown above the composer
   with edit / Send now / ✕ in every window (`{t:"queue"}`), and sent as one
