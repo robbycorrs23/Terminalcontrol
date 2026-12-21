@@ -15,6 +15,9 @@ import { join } from "node:path";
 import { detectAccounts, readAccount, readAll } from "./usage.js";
 
 const POLL_MS = 15 * 60 * 1000;
+// Smallest move of a window's reset time that counts as a NEW window (see
+// _accept). Windows are hours long; rounding noise is seconds.
+const ROLLOVER_MIN_JUMP_MS = 30 * 60 * 1000;
 const STATE_DIR = join(homedir(), ".fleetview");
 const STATE_FILE = join(STATE_DIR, "usage-state.json");
 
@@ -121,12 +124,21 @@ export class UsageMonitor {
     const at = row.primary?.resetsAt;
     if (!row.available || !at) return;
     const seen = this.seenResets.get(row.id);
-    this.seenResets.set(row.id, at);
     if (seen === undefined) {
+      this.seenResets.set(row.id, at);
       this._saveState(); // first sighting: record the baseline, don't announce
       return;
     }
-    if (at > seen) {
+    // The same window's reset time JITTERS between sources (a poll and a live
+    // push round it differently, by seconds), and this used to overwrite
+    // `seen` unconditionally — so it see-sawed and every upward wobble was
+    // announced as a fresh window (12,940 log lines on one machine). Now
+    // `seen` only ever advances, and a rollover needs the reset to jump by
+    // more than any rounding: a real new window resets at least a whole
+    // window length after the old one.
+    if (at <= seen) return;
+    this.seenResets.set(row.id, at);
+    if (at - seen > ROLLOVER_MIN_JUMP_MS) {
       this._saveState();
       // Only announce if we'd actually observed the old window filling up —
       // a rollover we learn about from a cold start isn't news.

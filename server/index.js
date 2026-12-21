@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, join, extname, resolve } from "node:path";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, statSync, existsSync, unlinkSync, chmodSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, statSync, existsSync, unlinkSync, chmodSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { PtyManager } from "./pty-manager.js";
 import { AgentManager } from "./agent-manager.js";
@@ -279,10 +279,36 @@ ptys.on("died", (pane) => secrets.releaseAllForPane(pane));
 
 // Dropped images are written here so Claude can read them by absolute path —
 // the same contract as dragging a file into a native terminal.
-const UPLOAD_DIR = join(tmpdir(), "fleetview-uploads");
+//
+// NOT $TMPDIR: macOS's nightly sweep (~3:35am) deletes temp files older than
+// 3 days, which silently broke every image in an older chat (the bubble, the
+// Read step, a resumed turn re-reading it) — 296 of 308 drops were empty when
+// found. So uploads live under ~/.fleetview and WE expire them, on a horizon
+// long enough that a conversation you come back to still has its pictures.
+const UPLOAD_DIR = join(homedir(), ".fleetview", "uploads");
+const UPLOAD_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000; // 60 days
 try {
-  mkdirSync(UPLOAD_DIR, { recursive: true });
+  mkdirSync(UPLOAD_DIR, { recursive: true, mode: 0o700 });
+  chmodSync(UPLOAD_DIR, 0o700); // mode only applies on creation
 } catch {}
+function pruneUploads() {
+  const cutoff = Date.now() - UPLOAD_MAX_AGE_MS;
+  let entries = [];
+  try {
+    entries = readdirSync(UPLOAD_DIR, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of entries) {
+    if (!e.isDirectory() || !e.name.startsWith("drop-")) continue; // only our own drops
+    const dir = join(UPLOAD_DIR, e.name);
+    try {
+      if (statSync(dir).mtimeMs < cutoff) rmSync(dir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+pruneUploads();
+setInterval(pruneUploads, 24 * 60 * 60 * 1000).unref();
 
 const app = express();
 
@@ -741,9 +767,9 @@ function saveDroppedFile(req, res) {
   base = base.slice(0, 120);
   let file;
   try {
-    // Re-create the folder every time: the OS sweeps temp dirs, and a server
-    // that's been up for days would otherwise fail every upload with a bare 500.
-    mkdirSync(UPLOAD_DIR, { recursive: true });
+    // Re-create the folder every time: cheap, and a folder someone deleted by
+    // hand must not fail every upload with a bare 500 until a restart.
+    mkdirSync(UPLOAD_DIR, { recursive: true, mode: 0o700 });
     const dir = mkdtempSync(join(UPLOAD_DIR, "drop-"));
     file = join(dir, (base || "file") + ext);
     writeFileSync(file, Buffer.from(b64, "base64"));
