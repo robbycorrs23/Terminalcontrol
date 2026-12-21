@@ -949,7 +949,7 @@ function inboxItems() {
         items.push(prompt ? { ...base, type: "term-prompt", prompt } : { ...base, type: "term-waiting" });
       } else {
         summaries.ensure(info.id, () => broadcastAll({ t: "inbox" }));
-        items.push({ ...base, type: att.kind === "aborted" ? "aborted" : "done", summary: summaries.peek(info.id) });
+        items.push({ ...base, type: att.kind === "aborted" ? "aborted" : "done", detail: att.detail || null, summary: summaries.peek(info.id) });
       }
     }
   }
@@ -1523,11 +1523,50 @@ app.post("/hook", (req, res) => {
   const pane = req.query.pane || body.pane;
   const kind = req.query.kind || body.kind;
   if (pane) {
-    registry.setAttention(pane, kind || "question");
     rememberSdkSession(pane, body);
+    if (kind === "interrupt") {
+      // Going back to edit the prompt (rewind) isn't "cut off": you're right
+      // there typing. It just isn't working any more.
+      if (body.reason === "rewind") registry.setWorking(pane, false);
+      else registry.setAttention(pane, "aborted", interruptDetail(body));
+    } else if (kind === "failed") {
+      registry.setAttention(pane, "aborted", failureDetail(body));
+    } else {
+      registry.setAttention(pane, kind || "question");
+    }
   }
   res.status(204).end();
 });
+
+/** Interrupt hook → a short reason for the inbox card / push. */
+function interruptDetail(body) {
+  if (body?.reason === "permission_denied") return "Stopped after a permission was denied";
+  if (body?.source === "system") return "Stopped by a hook or permission check";
+  if (body?.source === "session") return "Stopped by another Claude session";
+  return "Stopped";
+}
+
+/** StopFailure hook → what went wrong, in words. `error` is the SDK's
+ *  SDKAssistantMessageError code; anything unknown is shown as-is. */
+const FAILURE_TEXT = {
+  rate_limit: "Hit a usage or rate limit",
+  overloaded: "Claude was overloaded",
+  server_error: "API server error",
+  authentication_failed: "Sign-in failed",
+  oauth_org_not_allowed: "This organization isn't allowed",
+  account_on_hold: "Account on hold",
+  verification_required: "Account needs verification",
+  billing_error: "Billing problem",
+  invalid_request: "The API rejected the request",
+  model_not_found: "Model not available",
+  max_output_tokens: "Reply hit the output limit",
+  cloud_credential_error: "Cloud credentials problem",
+  unknown: "API error",
+};
+function failureDetail(body) {
+  const code = typeof body?.error === "string" ? body.error : "unknown";
+  return "Failed: " + (FAILURE_TEXT[code] || code.replace(/_/g, " "));
+}
 
 /**
  * Pin the Claude session id a PTY pane's agent is running under, so the pane can

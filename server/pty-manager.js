@@ -555,10 +555,11 @@ export class PtyManager extends EventEmitter {
     ws.on("close", () => pane.clients.delete(ws));
   }
 
-  setAttention(id, kind) {
+  /** `detail`: why a turn was cut off (Interrupt / StopFailure hooks), for the inbox and pushes. */
+  setAttention(id, kind, detail = null) {
     const pane = this.panes.get(id);
     if (!pane) return;
-    pane.attention = { waiting: true, kind };
+    pane.attention = detail ? { waiting: true, kind, detail } : { waiting: true, kind };
     // Stop / Notification / PermissionRequest all mean the turn is over: the
     // agent is either done or blocked on you. Either way it stopped working.
     pane.work.hook = false;

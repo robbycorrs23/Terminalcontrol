@@ -39,6 +39,8 @@ type Item = {
   ev?: PermissionEv | QuestionEv;
   prompt?: TermPrompt;
   lastReply?: string;
+  /** Terminal panes: why the turn was cut off (Interrupt / StopFailure hooks). */
+  detail?: string | null;
   /** server/summary.js — what the finished turn did. Arrives a few seconds after the turn ends. */
   summary?: { headline: string; changed: string[]; needsYou: string | null } | null;
 };
@@ -375,7 +377,7 @@ function card(it: Item): HTMLElement {
   // Waiting / finished / cut off: last word + quick reply.
   const status = el("div", "ic-q");
   status.textContent =
-    it.type === "term-waiting" ? "Waiting for your reply" : it.type === "aborted" ? "Cut off before finishing" : "Finished";
+    it.type === "term-waiting" ? "Waiting for your reply" : it.type === "aborted" ? it.detail || "Cut off before finishing" : "Finished";
   body.append(status);
   const sum = it.type !== "term-waiting" ? it.summary : null;
   if (sum) {

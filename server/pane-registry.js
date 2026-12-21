@@ -129,7 +129,7 @@ export function createRegistry(ptys, agents) {
       ptys.applyOrder(orderById);
       agents.applyOrder(orderById);
     },
-    setAttention: (id, kind) => ownerOf(id)?.setAttention(id, kind),
+    setAttention: (id, kind, detail) => ownerOf(id)?.setAttention(id, kind, detail),
     // PTY-only: agent panes get their working state from the SDK driver's own
     // status events (agent-manager.js), not from shell hooks — hence the `?.`.
     setWorking: (id, on) => ownerOf(id)?.setWorking?.(id, on),

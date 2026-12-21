@@ -135,9 +135,14 @@ top bar counts it. Local-only tool: a Node server on `localhost` spawns the shel
 - **Security:** the server runs shells with **no auth** → reaching the port = RCE.
   It binds `127.0.0.1` by default. `FLEET_HOST` opts into wider binding (warns).
   Never expose it publicly; front remote access with a tunnel/VPN (SSH, Tailscale).
-- **Hooks:** `setup-hooks.js` merges three guarded hooks into `~/.claude/settings.json`
+- **Hooks:** `setup-hooks.js` merges guarded hooks into `~/.claude/settings.json`
   on every server start: **Notification**→needs-you, **Stop**→done, **UserPromptSubmit**
-  →pins the prompt. All no-op unless `$FLEET_PANE_ID` is set (i.e., inside a FleetView
+  →pins the prompt, and — only when `claude --version` ≥ 2.1.335, because an
+  older CLI calls a settings.json with unknown events invalid — **Interrupt**
+  →cut off (except `reason: "rewind"`, which only clears working) and
+  **StopFailure**→cut off with the API error as `attention.detail` (shown on
+  the inbox card and in the push). Without these a stopped terminal turn sat
+  "working" and a failed one read as finished. All no-op unless `$FLEET_PANE_ID` is set (i.e., inside a FleetView
   shell). Stripped-and-re-added idempotently (marker = `FLEET_PANE_ID`).
   The Notification/Stop hooks now POST pane+kind in the QUERY STRING and forward
   Claude's own hook JSON as the body, because that body carries `session_id` —

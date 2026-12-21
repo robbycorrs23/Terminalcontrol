@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
 
 // Any hook command we install contains this token, so we can find and replace
 // our own entries on re-run without disturbing the user's other hooks.
@@ -63,7 +64,30 @@ function promptHookCommand() {
  * its settings.json from THAT directory instead — so it needs its own copy of
  * these hooks, or that account's terminals never get attention notifications.
  */
-export function ensureHooks(port = 4280, configDir = join(os.homedir(), ".claude")) {
+/**
+ * Interrupt (2.1.335) and StopFailure are newer hook events. An older `claude`
+ * that finds an event it doesn't know in settings.json reports the file as
+ * invalid, so they are only installed when the `claude` on PATH is new enough.
+ * Checked once per process; unknown version → leave them out.
+ */
+const TURN_END_HOOKS_MIN = [2, 1, 335];
+let turnEndHooksOk;
+export function supportsTurnEndHooks() {
+  if (turnEndHooksOk !== undefined) return turnEndHooksOk;
+  turnEndHooksOk = false;
+  try {
+    const r = spawnSync("claude", ["--version"], { encoding: "utf8", timeout: 10000 });
+    const m = /(\d+)\.(\d+)\.(\d+)/.exec(r.stdout || "");
+    if (m) {
+      const v = m.slice(1, 4).map(Number);
+      const i = v.findIndex((n, k) => n !== TURN_END_HOOKS_MIN[k]);
+      turnEndHooksOk = i === -1 || v[i] > TURN_END_HOOKS_MIN[i];
+    }
+  } catch {}
+  return turnEndHooksOk;
+}
+
+export function ensureHooks(port = 4280, configDir = join(os.homedir(), ".claude"), { turnEnd = supportsTurnEndHooks() } = {}) {
   const dir = configDir;
   const file = join(dir, "settings.json");
 
@@ -80,8 +104,21 @@ export function ensureHooks(port = 4280, configDir = join(os.homedir(), ".claude
   }
 
   settings.hooks = settings.hooks || {};
-  const events = { Notification: "question", Stop: "done" };
+  // Interrupt → the turn was stopped (Esc, Ctrl+C, a denied permission);
+  // StopFailure → an API error ended it (rate limit, overload…). Without them a
+  // terminal pane only ever heard "working" and "done", so a stopped turn sat
+  // "working" until the output-idle timer gave up, and a failed one read as a
+  // normal finish. The server turns both into the "aborted" (cut off) state
+  // chat panes already have. When unsupported they're stripped, not added.
+  const events = { Notification: "question", Stop: "done", Interrupt: "interrupt", StopFailure: "failed" };
+  const optional = new Set(["Interrupt", "StopFailure"]);
   for (const [event, kind] of Object.entries(events)) {
+    if (optional.has(event) && !turnEnd) {
+      const kept = (settings.hooks[event] || []).filter((g) => !JSON.stringify(g).includes(MARKER));
+      if (kept.length) settings.hooks[event] = kept;
+      else delete settings.hooks[event];
+      continue;
+    }
     const existing = settings.hooks[event] || [];
     // Drop our own previously-installed groups, keep everything else.
     const kept = existing.filter((g) => !JSON.stringify(g).includes(MARKER));
@@ -101,8 +138,8 @@ export function ensureHooks(port = 4280, configDir = join(os.homedir(), ".claude
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   writeFileSync(file, JSON.stringify(settings, null, 2));
   console.log(
-    `[fleetview] NOTE: updated ${file} with 3 hooks\n` +
-      "           (Notification / Stop / UserPromptSubmit). They are guarded and a\n" +
+    `[fleetview] NOTE: updated ${file} with ${turnEnd ? 5 : 3} hooks\n` +
+      `           (Notification / Stop / UserPromptSubmit${turnEnd ? " / Interrupt / StopFailure" : ""}). They are guarded and a\n` +
       "           no-op outside FleetView terminals. To remove them, see the README\n" +
       "           section \"Removing the hooks\"."
   );

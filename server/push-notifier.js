@@ -35,12 +35,14 @@ function label(info) {
 
 /** Title/body text. Kept identical to the in-page notification copy in
  *  main.ts's notifyAttention() so the two notifiers are indistinguishable. */
-function textFor(name, kind) {
+function textFor(name, kind, detail = null) {
   if (kind === "done") return { title: `${name} finished`, body: "The agent ended its turn." };
   if (kind === "aborted") {
+    // detail: a terminal pane's Interrupt / StopFailure reason ("Failed: Hit a
+    // usage or rate limit"). A code, never prompt or reply text.
     return {
       title: `${name} was cut off`,
-      body: "The turn was interrupted before finishing — the response may be incomplete.",
+      body: detail ? `${detail}. The response may be incomplete.` : "The turn was interrupted before finishing — the response may be incomplete.",
     };
   }
   return { title: `${name} needs you`, body: "Waiting on an approval or an answer." };
@@ -107,7 +109,7 @@ export function createPushNotifier({
     // "undefined needs you".
     const info = registry.info(paneId);
     const name = label(info);
-    const { title, body } = textFor(name, kind);
+    const { title, body } = textFor(name, kind, kind === "aborted" ? info?.attention?.detail : null);
     const count = waitingCount();
     const p = prefs() || {};
 
