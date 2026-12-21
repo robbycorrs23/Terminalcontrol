@@ -12,6 +12,7 @@ type VersionInfo = {
   bundle: { commit: string | null; builtAt: number } | null;
   deps: { name: string; want: string; have: string | null }[];
   autoUpdate?: { enabled: boolean; lastCheck: number; status: string; detail: string; pending: number; lastApplied?: number } | null;
+  cliUpdate?: { enabled: boolean; status: string; detail: string; lastAttempt: number; lastUpdated: number } | null;
 };
 
 /** "3 min ago" */
@@ -81,6 +82,24 @@ export async function checkVersion(openSettings: () => void) {
     if (note) {
       note.hidden = !v.autoUpdate;
       if (v.autoUpdate) note.textContent = autoUpdateText(v.autoUpdate) + (v.autoUpdate.lastApplied ? ` · last installed ${when(v.autoUpdate.lastApplied)}` : "");
+    }
+    // Nightly Codex CLI update (server/cli-update.js).
+    let cliNote = document.getElementById("mcCliUpdate");
+    if (!cliNote && note) {
+      cliNote = document.createElement("div");
+      cliNote.id = "mcCliUpdate";
+      cliNote.className = "set-note";
+      note.after(cliNote);
+    }
+    if (cliNote) {
+      const c = v.cliUpdate;
+      cliNote.hidden = !c;
+      if (c)
+        cliNote.textContent = !c.enabled
+          ? `Codex nightly update off — ${c.detail}`
+          : c.lastAttempt
+            ? `Codex nightly update: ${c.detail || c.status} · checked ${when(c.lastAttempt)}`
+            : "Codex nightly update: overnight, when every session is idle";
     }
   }
 }

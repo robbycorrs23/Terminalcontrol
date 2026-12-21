@@ -90,7 +90,7 @@ export function depMismatches(root) {
  * npm inside node's prefix, Homebrew keeps it in its own lib dir and puts a
  * symlink next to node — so follow that symlink first.
  */
-function npmCli() {
+export function npmCli() {
   const bin = dirname(process.execPath);
   const candidates = [];
   try {

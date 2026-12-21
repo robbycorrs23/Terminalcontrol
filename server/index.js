@@ -39,6 +39,7 @@ import { trustFolder, isTrusted } from "./claude-trust.js";
 import { preflight } from "../scripts/preflight.js";
 import { ensureDeps, ensureFreshBuild, serverVersion, bundleVersion } from "./self-check.js";
 import { startAutoUpdate } from "./auto-update.js";
+import { startCliUpdate } from "./cli-update.js";
 import { createSummaries } from "./summary.js";
 import { randomBytes } from "node:crypto";
 import { createScheduler } from "./scheduler.js";
@@ -621,7 +622,7 @@ app.get("/api/recents", (_req, res) => res.json(layouts.recents()));
 // Which code is running and which bundle is being served — so "I pulled and
 // nothing changed" is visible in Settings instead of a mystery. The client
 // compares its own baked-in build stamp with `bundle` to offer a reload.
-app.get("/api/version", (_req, res) => res.json({ ...RUNNING, bundle: bundleVersion(ROOT), autoUpdate: autoUpdate?.state || null }));
+app.get("/api/version", (_req, res) => res.json({ ...RUNNING, bundle: bundleVersion(ROOT), autoUpdate: autoUpdate?.state || null, cliUpdate: cliUpdate?.state || null }));
 
 app.post("/api/mkdir", async (req, res) => {
   try {
@@ -1764,6 +1765,7 @@ server.on("error", (e) => {
 // you did.
 let shuttingDown = false;
 let autoUpdate = null;
+let cliUpdate = null;
 function snapshotAndExit(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -1786,16 +1788,20 @@ server.listen(PORT, HOST, () => {
   // Pull + restart into new FleetView code by itself, only when every pane is
   // idle (server/auto-update.js). "Idle" = nothing working and nothing waiting
   // on an approval/answer: a restart would cut a live turn off mid-reply.
+  const fleetIdle = () =>
+    registry.list().every((p) => !p.working && !(p.attention?.waiting && (p.attention.kind || "question") === "question"));
   autoUpdate = startAutoUpdate({
     repo: ROOT,
-    isIdle: () =>
-      registry.list().every((p) => !p.working && !(p.attention?.waiting && (p.attention.kind || "question") === "question")),
+    isIdle: fleetIdle,
     beforeExit: () => {
       try {
         saveSnapshot(collectSnapshot(ptys, agents, "auto-update"));
       } catch {}
     },
   });
+  // claude updates itself; codex doesn't — update it overnight, when idle
+  // (server/cli-update.js).
+  cliUpdate = startCliUpdate({ isIdle: fleetIdle });
   if (!isLoopback) {
     console.warn(
       `  ⚠ Listening on ${HOST} — reachable from the network. This server runs\n` +

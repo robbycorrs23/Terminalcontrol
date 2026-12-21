@@ -1,0 +1,53 @@
+name: Nightly Agent SDK update
+
+# Chat panes run the Claude Code CLI bundled in @anthropic-ai/claude-agent-sdk,
+# so this keeps it current: bump to the newest release that's been out 24h,
+# run the same checks as CI plus an SDK API check, push to main. Each
+# machine's auto-update (server/auto-update.js) then pulls it and restarts
+# once every pane has been idle for 2 minutes — overnight, in practice.
+# See scripts/bump-sdk.mjs.
+
+on:
+  schedule:
+    - cron: "0 7 * * *" # 07:00 UTC = 2am EST / 3am EDT
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sdk-update
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Bump the Agent SDK if a settled release is newer
+        id: bump
+        run: node scripts/bump-sdk.mjs | tee -a "$GITHUB_OUTPUT"
+      # Same gate as ci.yml. A push made with GITHUB_TOKEN does not trigger
+      # other workflows, so these checks must run here, before the push.
+      - name: Typecheck
+        if: steps.bump.outputs.bumped
+        run: npm run typecheck
+      - name: Build client
+        if: steps.bump.outputs.bumped
+        run: npm run build
+      - name: Syntax-check server + scripts
+        if: steps.bump.outputs.bumped
+        run: for f in server/*.js server/agents/*.js scripts/*.js scripts/*.mjs; do node --check "$f"; done
+      - name: Commit and push to main
+        if: steps.bump.outputs.bumped
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json
+          git commit -m "Bump Agent SDK to ${{ steps.bump.outputs.bumped }} (nightly)"
+          git push origin HEAD:main
