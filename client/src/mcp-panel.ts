@@ -180,7 +180,7 @@ function card(s: McpServer): HTMLElement {
   };
   if (s.status === "disabled") act("Turn on", { t: "mcpToggle", name: s.name, enabled: true }, true);
   else {
-    act("Reconnect", { t: "mcpReconnect", name: s.name }, s.status === "failed" || s.status === "needs-auth");
+    act("Reconnect", { t: "mcpReconnect", name: s.name }, s.status === "failed");
     act("Turn off", { t: "mcpToggle", name: s.name, enabled: false });
   }
   c.append(acts);
